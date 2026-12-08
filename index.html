@@ -929,8 +929,24 @@ footer .fine{font-size:.82rem; color:rgba(255,255,255,.45);}
             <p class="att-hint">امسح كارت الطالب بالكاميرا، أو اكتب رقم الطالب (ممكن الأرقام بس، مثال: 12345) أو التليفون أو الاسم واضغط Enter — بيتسجل حضوره فورًا.</p>
             <div class="att-flash" id="attFlash"></div>
             <div class="att-hint" id="attAutoInfo"></div>
+            <div class="att-hint" id="waStatus" style="font-weight:800;"></div>
+            <details class="plan-box" style="margin-bottom:12px;"><summary style="cursor:pointer; font-weight:800;">إرسال أوتوماتيك بدون ضغط (اختياري — محتاج ربط رقم)</summary>
+              <div style="margin-top:12px;">
+                <label style="display:flex; gap:8px; align-items:center; margin-bottom:8px;"><input type="checkbox" id="waEnabled"> تفعيل الإرسال التلقائي</label>
+                <label style="display:flex; gap:8px; align-items:center; margin-bottom:12px;"><input type="checkbox" id="waSendOnScan"> ابعت رسالة الحضور فور مسح/تسجيل كل طالب</label>
+                <div class="field"><label>طريقة الإرسال</label><select id="waProvider"><option value="ultramsg">UltraMsg (خدمة جاهزة)</option><option value="bridge">برنامج الربط المحلي (wa-bridge) أو أي API بنفس الشكل</option></select></div>
+                <div class="field"><label>العنوان (Endpoint)</label><input type="text" id="waEndpoint" dir="ltr" placeholder="https://api.ultramsg.com/instanceXXXX/messages/chat  أو  http://localhost:3000/send"></div>
+                <div class="field"><label>التوكن (Token)</label><input type="password" id="waToken" dir="ltr"></div>
+                <div class="field"><label>عدّاد قبل إرسال الغياب (ثواني)</label><input type="number" id="waCountdown" min="0"></div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;"><button type="button" class="btn btn-primary btn-sm" onclick="waSaveSettings()">حفظ الإعدادات</button></div>
+                <div class="field" style="margin-top:14px;"><label>تجربة: ابعت رسالة على رقم</label><input type="tel" id="waTestPhone" dir="ltr" placeholder="01xxxxxxxxx"></div>
+                <button type="button" class="btn btn-ghost btn-sm" onclick="waTest()">إرسال رسالة تجربة</button>
+                <p class="att-hint" style="margin-top:10px;">الإعدادات بتتحفظ على الجهاز ده بس (مش بتروح لـ Firebase).</p>
+              </div>
+            </details>
             <div id="attPlan"></div>
             <button class="btn btn-primary btn-block" style="margin-bottom:14px;" onclick="openPlan(false)">🏁 إنهاء التحضير وإرسال الرسايل</button>
+            <div class="field" style="margin-bottom:10px;"><label>جرد الغايبين تلقائي بعد آخر تسجيل بـ</label><select id="attIdleSel" onchange="saveIdleSel()"><option value="10">10 دقائق</option><option value="30">نص ساعة</option><option value="0">لما أدوس «إنهاء التحضير» بس</option></select></div>
             <div class="field" style="margin-bottom:10px;"><label>حصة المدرس</label><select id="attTeacher" onchange="saveAttTeacher()"><option value="">اختار المدرس (لازم)</option></select></div>
             <div class="att-filters">
               <select id="attGrade" onchange="renderAttList()"><option value="">كل الصفوف</option></select>
@@ -14082,16 +14098,19 @@ function fmtDate(iso){
    لازم خدمة إرسال (Gateway) مربوطة بالرقم. لحد ما تتظبط خليها enabled:false
    وهيشتغل بديل: زرار واتساب بضغطة واحدة بعد كل تسجيل حضور.
    ========================================================= */
-const WA_CONFIG = {
-  enabled: false,        // خليها true بعد ما تملّا البيانات اللي تحت
-  sessionIdleMinutes: 15, // بعد كام دقيقة من آخر تسجيل حضور يبدأ الإرسال التلقائي (0 = بس بزرار إنهاء التحضير)
-  countdownSec: 60,       // عدّاد قبل ما الإرسال التلقائي يبدأ (تقدر تلغيه)
+const WA_DEFAULTS = {
+  enabled: false,          // بيتظبط من «إعدادات إرسال الواتساب» جوه تبويب الحضور (مش لازم تعدل الكود)
+  sendOnScan: true,        // ابعت رسالة الحضور/الغياب لولي الأمر فور تسجيل كل طالب
+  sessionIdleMinutes: 10,  // بعد كام دقيقة من آخر تسجيل يبدأ جرد الغايبين تلقائي (0 = بزرار إنهاء التحضير بس)
+  countdownSec: 30,        // عدّاد قبل ما إرسال الغياب يبدأ (تقدر تلغيه)
   delayMinMs: 3000, delayMaxMs: 7000, // فاصل عشوائي بين الرسايل عشان الرقم ماينحظرش
-  provider: "ultramsg",  // "ultramsg" أو "generic"
-  endpoint: "",          // ultramsg: https://api.ultramsg.com/instanceXXXX/messages/chat
-  token: "",
-  senderNumber: "01205818920" // رقم الإرسال (+20 12 05818920) — للتوثيق بس
+  provider: "ultramsg",    // "ultramsg" أو "bridge" (برنامج الربط المحلي / أي API بنفس الشكل)
+  endpoint: "", token: "",
+  senderNumber: "01205818920" // رقم الإرسال — للتوثيق بس
 };
+const WA_CFG_KEY = "wa110_cfg";
+const WA_CONFIG = Object.assign({}, WA_DEFAULTS);
+try{ Object.assign(WA_CONFIG, JSON.parse(localStorage.getItem(WA_CFG_KEY) || "{}")); }catch(e){}
 function intlPhone(p){
   p = toLatin(p).replace(/\D/g, "");
   return p.startsWith("0") ? "20" + p.slice(1) : p;
@@ -14111,7 +14130,9 @@ async function sendWhatsApp(phone, text){
         body: JSON.stringify({ to: intlPhone(phone), message: text })
       });
     }
-    return res.ok;
+    if(!res.ok) return false;
+    try{ const j = await res.clone().json(); if(j && (j.error || j.ok === false)) return false; }catch(e){}
+    return true;
   }catch(e){ console.error(e); return false; }
 }
 function parentPhones(s){
@@ -14122,7 +14143,7 @@ function parentPhones(s){
 function attendanceMessage(s, attended, teacher){
   const first = (s.name || "").trim().split(/\s+/)[0];
   const t = String(teacher || "").replace(/^أ\/?\s*/, "").trim();
-  return `السلام عليكم ورحمة الله وبركاته\nازيك يا أبو ${first}\nيا رب تكون بخير 🤲\nبنبلغ حضرتك إن ابنك ${attended ? "حضر" : "غاب"}\nحصة الأستاذ ${t}.`;
+  return `السلام عليكم ورحمة الله وبركاته\nازيك يا أبو ${first}\nيا رب تكون بخير 🤲\nبنبلغ حضرتك إن ابنك ${attended ? "حضر" : "غاب"}\nحصة الأستاذ ${t}.\nوبالتوفيق الدائم انشاء الله ❤️🤲`;
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const rndDelay = () => WA_CONFIG.delayMinMs + Math.random() * (WA_CONFIG.delayMaxMs - WA_CONFIG.delayMinMs);
@@ -14139,7 +14160,7 @@ function payMessage(s, monthName, teacher, subject){
 /* بيبعت لكل أرقام ولي الأمر (أوتوماتيك لو الـ Gateway شغال، غير كده بيرجّع لينكات واتساب) */
 async function deliver(s, text){
   const phones = parentPhones(s);
-  if(!WA_CONFIG.enabled){
+  if(!WA_CONFIG.enabled || !WA_CONFIG.endpoint){
     return { manual: true, links: phones.map((p, i) => ({ label: phones.length > 1 ? (i === 0 ? "الوالد" : "الوالدة") : "ولي الأمر", href: waLink(p, text) })) };
   }
   let ok = 0;
@@ -14153,6 +14174,79 @@ function notifyHtml(r){
   if(r.manual) return r.links.length ? `<div class="att-pick" style="flex-direction:row; flex-wrap:wrap; justify-content:center;">` + r.links.map(l => `<a class="mini w" target="_blank" rel="noopener" href="${l.href}">📲 ابعت لـ${l.label}</a>`).join("") + `</div>` : "";
   if(r.total === 0) return `<small>مفيش رقم ولي أمر متسجل</small>`;
   return r.sent === r.total ? `<small>📨 اتبعت لولي الأمر على واتساب</small>` : `<small style="color:var(--red);">⚠ تعذر إرسال الرسالة (${r.sent}/${r.total})</small>`;
+}
+
+/* =========================================================
+   طابور الإرسال التلقائي: كل تسجيل حضور/غياب بيتبعت لولي الأمر فورًا
+   (بفاصل عشوائي بين الرسايل). الرسالة اللي تفشل مش بتتعلّم «اتبعتت»
+   فجرد نهاية الحصة بيحاول يبعتها تاني.
+   ========================================================= */
+const waQueue = []; let waWorking = false; const waStats = { sent: 0, failed: 0 };
+function waReady(){ return !!(WA_CONFIG.enabled && WA_CONFIG.endpoint); }
+function waStatusRender(){
+  const el = document.getElementById("waStatus"); if(!el) return;
+  el.innerHTML = waReady() ? `الإرسال التلقائي شغّال — اتبعت ${waStats.sent} · في الانتظار ${waQueue.length}${waStats.failed ? ` · <span style="color:var(--red)">فشل ${waStats.failed}</span>` : ""}` : "";
+}
+function waEnqueue(s, text, kind){
+  if(!waReady()) return false;
+  waQueue.push({ s, text, kind }); waStatusRender(); waWork(); return true;
+}
+async function waWork(){
+  if(waWorking) return; waWorking = true;
+  while(waQueue.length){
+    const j = waQueue.shift(); waStatusRender();
+    const r = await deliver(j.s, j.text);
+    if(r.sent > 0){ waStats.sent++; await markNotified(j.s.id, j.kind); } else { waStats.failed++; }
+    waStatusRender();
+    if(waQueue.length) await sleep(rndDelay());
+  }
+  waWorking = false; waStatusRender();
+}
+async function autoNotify(s, status, teacher){
+  if(!WA_CONFIG.sendOnScan) return "";
+  const text = status ? attendanceMessage(s, true, teacher) : absentMessage(s);
+  if(waReady()){
+    if(notifiedToday(s)) return "";
+    waEnqueue(s, text, status ? "present" : "absent");
+    return `<small>الرسالة في طابور الإرسال لولي الأمر</small>`;
+  }
+  return askSendHtml(s, text, status ? "present" : "absent");
+}
+function askSendHtml(s, text, kind){
+  const phones = parentPhones(s);
+  if(!phones.length) return `<small>مفيش رقم ولي أمر متسجل للطالب ده</small>`;
+  const one = phones.length === 1;
+  const btns = phones.map((p, i) => `<a class="mini w" target="_blank" rel="noopener" href="${waLink(p, text)}" onclick="markNotified('${s.id}','${kind}'); ${one ? "this.closest('.send-ask').remove()" : "this.classList.add('n')"}">ابعت${one ? "" : (i === 0 ? " للوالد" : " للوالدة")}</a>`).join("");
+  return `<div class="send-ask" style="margin-top:10px; display:flex; gap:8px; justify-content:center; align-items:center; flex-wrap:wrap;"><b>ابعت لولي الأمر؟</b>${btns}<button type="button" class="mini n" onclick="markNotified('${s.id}','skipped'); this.closest('.send-ask').remove()">${one ? "لا" : "تم"}</button></div>`;
+}
+function saveIdleSel(){
+  WA_CONFIG.sessionIdleMinutes = parseInt(document.getElementById("attIdleSel").value, 10) || 0;
+  try{ localStorage.setItem(WA_CFG_KEY, JSON.stringify(WA_CONFIG)); }catch(e){}
+  updateAutoInfo(); armIdleTimer();
+}
+function waFillSettings(){
+  const c = WA_CONFIG, v = (id, val, chk) => { const e = document.getElementById(id); if(e){ if(chk) e.checked = !!val; else e.value = val; } };
+  v("waEnabled", c.enabled, 1); v("waSendOnScan", c.sendOnScan, 1); v("waProvider", c.provider); v("waEndpoint", c.endpoint);
+  v("waToken", c.token); v("waCountdown", c.countdownSec); v("attIdleSel", [10, 30, 0].includes(c.sessionIdleMinutes) ? c.sessionIdleMinutes : 10);
+}
+function waSaveSettings(silent){
+  const g = id => document.getElementById(id);
+  Object.assign(WA_CONFIG, {
+    enabled: g("waEnabled").checked, sendOnScan: g("waSendOnScan").checked, provider: g("waProvider").value,
+    endpoint: g("waEndpoint").value.trim(), token: g("waToken").value.trim(),
+    countdownSec: Math.max(0, parseInt(g("waCountdown").value, 10) || 0)
+  });
+  try{ localStorage.setItem(WA_CFG_KEY, JSON.stringify(WA_CONFIG)); }catch(e){}
+  updateAutoInfo(); waStatusRender();
+  if(silent !== true) showToast("تم حفظ إعدادات الواتساب");
+}
+async function waTest(){
+  waSaveSettings(true);
+  if(!waReady()){ showToast("فعّل الإرسال واكتب العنوان (Endpoint) الأول"); return; }
+  const p = document.getElementById("waTestPhone").value.trim();
+  if(!p){ showToast("اكتب رقم لتجربة الإرسال عليه"); return; }
+  const ok = await sendWhatsApp(p, "رسالة تجربة من سنتر 110 ✔");
+  showToast(ok ? "اتبعتت رسالة التجربة" : "فشل الإرسال، راجع الإعدادات");
 }
 
 /* ---------- المواد (chips) ---------- */
@@ -14473,7 +14567,8 @@ function initAttendance(){
   document.getElementById("attDate").textContent = "حضور يوم " + new Date().toLocaleDateString("ar-EG", {weekday:"long", day:"numeric", month:"long"});
   renderAttList();
   loadAttTeachers();
-  updateAutoInfo();
+  waFillSettings();
+  updateAutoInfo(); waStatusRender();
   setTimeout(() => document.getElementById("attInput").focus(), 100);
 }
 function attFlash(type, html){
@@ -14558,7 +14653,8 @@ async function attMark(docId, status){
     renderAttList();
     if(status !== null){
       beep(status);
-      attFlash(status ? "ok" : "bad", `${status ? "✔" : "✖"} ${escapeHtml(s.name)} — ${status ? "حضر" : "غاب"} <small>${escapeHtml(s.stage || "")} · ${escapeHtml(s.subjectName || "")}</small>`);
+      const extra = await autoNotify(s, status, teacher);
+      attFlash(status ? "ok" : "bad", `${status ? "✔" : "✖"} ${escapeHtml(s.name)} — ${status ? "حضر" : "غاب"} <small>${escapeHtml(s.stage || "")} · ${escapeHtml(s.subjectName || "")}</small>${extra}`);
       armIdleTimer();
     }
   }
@@ -14616,24 +14712,36 @@ let idleTimer = null, planTimer = null, planState = null, planRunning = false;
 function updateAutoInfo(){
   const el = document.getElementById("attAutoInfo");
   if(!el) return;
-  if(!WA_CONFIG.enabled) el.innerHTML = "⚠ الإرسال التلقائي مقفول (محتاج ربط رقم الإرسال). لحد ما يتفعّل، زرار «إنهاء التحضير» بيجهزلك الرسايل وتبعتها بضغطة لكل واحد.";
-  else if(WA_CONFIG.sessionIdleMinutes) el.innerHTML = `📨 الإرسال التلقائي بيبدأ بعد ${WA_CONFIG.sessionIdleMinutes} دقيقة من آخر تسجيل (والصفحة مفتوحة)، أو اضغط «إنهاء التحضير».`;
-  else el.innerHTML = "📨 اضغط «إنهاء التحضير» لما تخلص عشان يتبعت للغايبين والحاضرين.";
+  const idle = WA_CONFIG.sessionIdleMinutes;
+  const jard = idle ? `بعد ${idle === 30 ? "نص ساعة" : idle + " دقائق"} من آخر تسجيل الموقع بيجرد الغايبين ويقولك مين غايب (الصفحة لازم تفضل مفتوحة)، أو اضغط «إنهاء التحضير».` : "لما تخلص اضغط «إنهاء التحضير» وهيقولك مين غايب.";
+  if(waReady()) el.innerHTML = "📨 الإرسال الأوتوماتيك شغّال — " + (WA_CONFIG.sendOnScan ? "رسالة الحضور بتتبعت فور التسجيل. " : "") + jard;
+  else el.innerHTML = "بعد ما تسجل كل طالب هيسألك «ابعت لولي الأمر؟» (ابعت / لا). " + jard;
 }
 function armIdleTimer(){
   clearTimeout(idleTimer);
-  if(!WA_CONFIG.enabled || !WA_CONFIG.sessionIdleMinutes) return;
-  idleTimer = setTimeout(() => { if(crmTab === "attendance" && !planState) openPlan(true); }, WA_CONFIG.sessionIdleMinutes * 60000);
+  if(!WA_CONFIG.sessionIdleMinutes) return;
+  idleTimer = setTimeout(() => {
+    if(crmTab === "attendance" && !planState){
+      openPlan(true); beep(true);
+      const b = document.getElementById("attPlan"); if(b && b.scrollIntoView) b.scrollIntoView({behavior:"smooth", block:"center"});
+    }
+  }, WA_CONFIG.sessionIdleMinutes * 60000);
 }
 const notifiedToday = s => !!(s.notified && s.notified[localDate()]);
 
+function teacherScoped(){
+  const tn = cleanTeacher(document.getElementById("attTeacher").value); if(!tn) return [];
+  return allStudents.filter(s => !["new","contacted"].includes(s.status || "new") && cleanTeacher(s.teacherName) === tn);
+}
 function buildPlan(){
   const today = localDate();
   const g = document.getElementById("attGrade").value, sub = document.getElementById("attSubject").value;
   const roster = attRoster();
   const present = roster.filter(s => attStatus(s, today) === true && !notifiedToday(s));
-  const canAbsent = !!(g || sub);
-  const absent = canAbsent ? roster.filter(s => attStatus(s, today) !== true && !notifiedToday(s)) : [];
+  // الغياب بيتحسب على: الصف/المادة المختارين، أو (لو مفيش فلتر) طلاب المدرس المختار
+  const base = (g || sub) ? roster : teacherScoped();
+  const canAbsent = !!(g || sub || base.length);
+  const absent = canAbsent ? base.filter(s => attStatus(s, today) !== true && !notifiedToday(s)) : [];
   return { present, absent, canAbsent };
 }
 
@@ -14650,10 +14758,10 @@ function openPlan(auto){
   clearInterval(planTimer);
   const warn = plan.canAbsent ? "" : `<div style="color:var(--orange); font-size:.82rem; margin-top:6px;">⚠ مفيش صف أو مادة متحددة في الفلاتر، فمش هيتحسب غياب. اختار الصف/المادة الأول لو عايز الغايبين.</div>`;
   const names = list => list.slice(0, 40).map(s => escapeHtml(s.name)).join("، ");
-  let body = `<b>جاهز للإرسال — حصة ${escapeHtml(cleanTeacher(teacher))}</b>
+  let body = `<b>جرد الحضور — حصة ${escapeHtml(cleanTeacher(teacher))}</b>
     <div style="margin-top:8px;">✔ حضروا: <b>${plan.present.length}</b> ${plan.present.length ? `<small style="display:block;color:var(--muted);">${names(plan.present)}</small>` : ""}</div>
-    <div style="margin-top:6px;">✖ هيتحسبوا غايبين: <b>${plan.absent.length}</b> ${plan.absent.length ? `<small style="display:block;color:var(--muted);">${names(plan.absent)}</small>` : ""}</div>${warn}`;
-  if(WA_CONFIG.enabled){
+    <div style="margin-top:6px;">✖ غايبين: <b>${plan.absent.length}</b> ${plan.absent.length ? `<small style="display:block;color:var(--muted);">${names(plan.absent)}</small>` : ""}</div>${warn}`;
+  if(waReady()){
     const sec = auto ? WA_CONFIG.countdownSec : 0;
     body += `<div id="planTimerTxt" style="margin-top:10px; font-weight:800;"></div>
       <div style="display:flex; gap:8px; margin-top:12px; flex-wrap:wrap;"><button class="btn btn-primary btn-sm" onclick="runPlan()">إرسال الآن</button><button class="btn btn-ghost btn-sm" onclick="cancelPlan()">إلغاء</button></div>`;
@@ -14664,8 +14772,10 @@ function openPlan(auto){
       tick(); planTimer = setInterval(tick, 1000);
     }
   }else{
-    const row = (s, text, tag) => { const r = parentPhones(s); return `<div class="att-row"><div><b>${escapeHtml(s.name)}</b><small>${tag}</small></div><div class="att-actions">` + r.map((p, i) => `<a class="mini w" target="_blank" rel="noopener" href="${waLink(p, text)}">📲 ${r.length > 1 ? (i === 0 ? "الوالد" : "الوالدة") : "ولي الأمر"}</a>`).join("") + `<button class="mini n" onclick="markNotified('${s.id}','manual')">تم ✓</button></div></div>`; };
-    body += `<div style="margin-top:12px;">` + plan.absent.map(s => row(s, absentMessage(s), "غايب")).join("") + plan.present.map(s => row(s, attendanceMessage(s, true, teacher), "حاضر")).join("") + `</div>
+    const row = (s, text, tag, kind) => { const r = parentPhones(s);
+      const links = r.length ? r.map((p, i) => `<a class="mini w" target="_blank" rel="noopener" href="${waLink(p, text)}" onclick="markNotified('${s.id}','${kind}'); ${r.length === 1 ? "this.closest('.att-row').remove()" : "this.classList.add('n')"}">ابعت${r.length > 1 ? (i === 0 ? " للوالد" : " للوالدة") : ""}</a>`).join("") : `<small>مفيش رقم</small>`;
+      return `<div class="att-row"><div><b>${escapeHtml(s.name)}</b><small>${tag}</small></div><div class="att-actions">${links}<button type="button" class="mini n" onclick="markNotified('${s.id}','skipped'); this.closest('.att-row').remove()">${r.length > 1 ? "تم" : "لا"}</button></div></div>`; };
+    body += `<div style="margin-top:12px;">` + plan.absent.map(s => row(s, absentMessage(s), "غايب", "absent")).join("") + plan.present.map(s => row(s, attendanceMessage(s, true, teacher), "حاضر", "present")).join("") + `</div>
       <div style="margin-top:10px;"><button class="btn btn-ghost btn-sm" onclick="cancelPlan()">إغلاق</button></div>`;
     box.innerHTML = `<div class="plan-box">${body}</div>`;
     // الغايبين غير المسجلين يتسجلوا غياب عشان يظهروا في القايمة
@@ -15436,7 +15546,7 @@ Object.assign(window, {
   openTeacherModal, closeTeacherModal, openCardModal, openCardById, closeCardModal, printCard, printAllCards, downloadCard, toggleScanner, switchCamera, 
   showGradeStage, showGradeStep1, selectGrade, goBookTeacher,
   deleteTeacherConfirm, deleteStudentConfirm,
-  setCrmTab, attMark, attPick, importStudentsFile, downloadImportResult, copyImportCodes, openPlan, runPlan, cancelPlan, markNotified, submitPayment, saveAttTeacher, setAttTab, renderAttList, copyText,
+  setCrmTab, waSaveSettings, waTest, saveIdleSel, attMark, attPick, importStudentsFile, downloadImportResult, copyImportCodes, openPlan, runPlan, cancelPlan, markNotified, submitPayment, saveAttTeacher, setAttTab, renderAttList, copyText,
   submitComplaint, likeComplaint, addComment, enableNotifications, refreshComplaintsCrm,
   deleteComment, sendReply, deleteComplaint,
   renderSchedPublic, schField, schBook, schRow, schAddRow, schDelRow, schAddTeacher, schDelTeacher, schPhoto, schSaveAll
